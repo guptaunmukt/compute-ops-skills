@@ -1,0 +1,9 @@
+# Deny by default; only recipe controls and the single reviewed payload leaf.
+**
+!Dockerfile
+!.dockerignore
+!payload/
+payload/**
+!payload/probe.py
+# Do not include descendants if the intended file is accidentally a directory.
+payload/probe.py/**

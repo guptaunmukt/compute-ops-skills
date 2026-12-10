@@ -1,0 +1,4 @@
+interface:
+  display_name: "RIS Compute"
+  short_description: "Prepare, track and recover Compute1/2 jobs"
+  default_prompt: "Use $ris-compute to handle the relevant RIS operation within the approved scope."

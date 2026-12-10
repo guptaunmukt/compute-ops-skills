@@ -1,0 +1,4 @@
+interface:
+  display_name: "RIS Job Diagnostics"
+  short_description: "Diagnose HPC job failures without blind retries"
+  default_prompt: "Use $ris-job-diagnostics to handle the relevant RIS operation within the approved scope."
