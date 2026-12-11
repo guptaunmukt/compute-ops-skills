@@ -1,4 +1,0 @@
-interface:
-  display_name: "RIS Compatibility"
-  short_description: "Assess workload and cluster compatibility"
-  default_prompt: "Use $ris-compatibility to handle the relevant RIS operation within the approved scope."

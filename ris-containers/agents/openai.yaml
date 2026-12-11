@@ -1,4 +1,0 @@
-interface:
-  display_name: "RIS Containers"
-  short_description: "Inspect and prepare reproducible HPC containers"
-  default_prompt: "Use $ris-containers to handle the relevant RIS operation within the approved scope."

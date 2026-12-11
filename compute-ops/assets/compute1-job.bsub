@@ -1,0 +1,98 @@
+#!/bin/bash
+# New-project payload only; maintained project launchers remain authoritative.
+# Run inside an approved LSF container allocation: bash this-file -- command [args...]
+# The reviewed bsub invocation owns image, read-only input / writable output mounts,
+# account, queue and ALL resources. This file never submits, retries or cancels.
+# RIS_WORK_DIR: existing absolute input directory; RIS_OUTPUT_DIR: NEW absolute leaf
+# under an existing parent. Results: stdout.log, stderr.log, exit-code (decimal).
+# Caller owns mount readiness and the parent directory; no syncing or result deletion.
+# Batch/non-TTY stdin only. Launch creates a child process group, but INT/TERM
+# forwarding and waiting cover only the direct child, not arbitrary descendants.
+# Finalization saves the result then ignores INT/TERM; it is not atomic or hard-kill-safe.
+set -euo pipefail
+umask 077
+
+die() { printf 'payload: %s\n' "$*" >&2; exit 2; }
+safe_path() {
+    case "$1" in /*) ;; *) die 'paths must be absolute';; esac
+    case "$1" in *:*|*,*|*$'\n'*|*$'\r'*) die 'unsafe path delimiter';; esac
+}
+directory() {
+    safe_path "$1"
+    [[ -d "$1" ]] || die "directory must already exist: $1"
+    (cd -P -- "$1" && pwd -P)
+}
+
+[[ ${LSB_JOBID-} =~ ^[1-9][0-9]*$ ]] || die 'requires an approved LSF allocation (LSB_JOBID)'
+[[ $# -ge 2 && $1 == -- && -n $2 && $2 != -* ]] || die 'usage: payload -- command [args...]'
+[[ ! -t 0 ]] || die 'requires non-TTY stdin (batch payload)'
+shift
+work=$(directory "${RIS_WORK_DIR-}")
+safe_path "$work"
+safe_path "${RIS_OUTPUT_DIR-}"
+leaf=${RIS_OUTPUT_DIR##*/}
+case "$leaf" in ''|.|..) die 'RIS_OUTPUT_DIR must name a new leaf';; esac
+parent=${RIS_OUTPUT_DIR%/*}
+parent=$(directory "${parent:-/}")
+output="${parent%/}/$leaf"
+safe_path "$output"
+case "$output/" in "${work%/}/"*) die 'input/output overlap';; esac
+case "$work/" in "$output/"*) die 'input/output overlap';; esac
+[[ ! -e "$output" && ! -L "$output" ]] || die 'RIS_OUTPUT_DIR already exists (including symlink)'
+# mkdir without -p is the exclusive claim; no writes to an existing result leaf.
+mkdir -m 700 -- "$output" || die 'cannot exclusively create RIS_OUTPUT_DIR'
+finish() {
+    rc=$?
+    trap '' INT TERM
+    trap - EXIT
+    if ! printf '%s\n' "$rc" > "$output/exit-code"; then
+        printf 'payload: cannot write exit-code; results retained at %s\n' "$output" >&2
+        [[ $rc -ne 0 ]] || rc=1
+    fi
+    exit "$rc"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+exec > "$output/stdout.log" 2> "$output/stderr.log"
+export RIS_WORK_DIR="$work" RIS_OUTPUT_DIR="$output"
+cd -- "$work"
+# External commands only: shell builtins could replace the wrapper or evaluate text.
+command_path=$(type -P -- "$1") || { printf 'payload: external command not found\n' >&2; exit 127; }
+shift
+child_pid=
+signal_status=0
+wait_interrupted=0
+pending_signals=()
+forward_signal() {
+    [[ $signal_status -ne 0 ]] || signal_status=$2
+    wait_interrupted=1
+    if [[ -n "$child_pid" ]]; then
+        kill -s "$1" "$child_pid" 2>/dev/null || :
+    else
+        pending_signals+=("$1")
+    fi
+}
+trap 'forward_signal INT 130' INT
+trap 'forward_signal TERM 143' TERM
+# Brief monitor mode prevents Bash's async SIGINT ignore; explicit stdin avoids /dev/null.
+set -m
+(trap - INT TERM; exec "$command_path" "$@") <&0 &
+child_pid=$!
+set +m
+# Preserve signals received between installing traps and recording the child PID.
+if [[ ${#pending_signals[@]} -gt 0 ]]; then
+    for pending_signal in "${pending_signals[@]}"; do
+        kill -s "$pending_signal" "$child_pid" 2>/dev/null || :
+    done
+fi
+while :; do
+    wait_interrupted=0
+    child_status=0
+    wait "$child_pid" || child_status=$?
+    [[ $wait_interrupted -eq 0 ]] && break
+done
+trap 'exit 130' INT
+trap 'exit 143' TERM
+[[ $signal_status -eq 0 ]] || exit "$signal_status"
+exit "$child_status"

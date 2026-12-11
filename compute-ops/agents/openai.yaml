@@ -1,0 +1,6 @@
+interface:
+  display_name: "Compute Ops"
+  short_description: "Manage and review RIS cluster jobs and resources"
+  default_prompt: "Use $compute-ops to handle this HPC request through the project's existing launcher and records."
+policy:
+  allow_implicit_invocation: true
